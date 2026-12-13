@@ -8,6 +8,9 @@ from sklearn.metrics import (
     ConfusionMatrixDisplay,
     RocCurveDisplay,
     accuracy_score,
+    average_precision_score,
+    balanced_accuracy_score,
+    confusion_matrix,
     f1_score,
     precision_score,
     recall_score,
@@ -19,8 +22,9 @@ def classification_metrics(
     y_true,
     y_pred,
     y_score=None,
-) -> dict[str, float]:
-    """Calculate standard binary-classification metrics."""
+) -> dict[str, float | None]:
+    """Calculate binary-classification metrics."""
+
     result = {
         "accuracy": float(accuracy_score(y_true, y_pred)),
         "precision": float(precision_score(y_true, y_pred, zero_division=0)),
@@ -28,11 +32,28 @@ def classification_metrics(
         "f1": float(f1_score(y_true, y_pred, zero_division=0)),
     }
 
+    if pd.Series(y_true).nunique() == 2:
+        tn, fp, _, _ = confusion_matrix(
+            y_true,
+            y_pred,
+            labels=[0, 1],
+        ).ravel()
+
+        result["specificity"] = float(tn / (tn + fp)) if (tn + fp) > 0 else None
+        result["balanced_accuracy"] = float(
+            balanced_accuracy_score(y_true, y_pred)
+        )
+    else:
+        result["specificity"] = None
+        result["balanced_accuracy"] = None
+
     if y_score is not None:
         if pd.Series(y_true).nunique() == 2:
             result["auroc"] = float(roc_auc_score(y_true, y_score))
+            result["pr_auc"] = float(average_precision_score(y_true, y_score))
         else:
             result["auroc"] = None
+            result["pr_auc"] = None
 
     return result
 
