@@ -13,12 +13,33 @@ paths:
 experiment:
   train_fraction: 0.85
   random_seed: 42
-  cv_folds: 2
+  cv_folds: 5
+  scoring: "roc_auc"
+  selected_model: "random_forest"
   radiomics_label: 255
   normalize_images: true
   variance_threshold: 0.6
+
   series_combinations:
     all: [0, 1, 2]
     pre_contrast: [0]
     post_1: [1]
     post_contrast: [1, 2]
+
+models:
+  knn:
+    parameters:
+      classifier__n_neighbors: [1, 2, 3, 5, 10]
+      classifier__metric: ["euclidean", "chebyshev", "manhattan"]
+
+  logistic_regression:
+    parameters:
+      classifier__C: [0.01, 0.1, 1, 10, 100]
+      classifier__class_weight: [null, "balanced"]
+      classifier__solver: ["liblinear"]
+
+  random_forest:
+    parameters:
+      classifier__n_estimators: [100, 200, 300]
+      classifier__max_depth: [null, 5, 10, 20]
+      classifier__class_weight: [null, "balanced"]

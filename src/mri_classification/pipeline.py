@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -16,10 +17,9 @@ from .evaluation import (
 )
 from .imaging import prepare_extracted_slices
 from .radiomics import extract_radiomics_features
-from .sklearn_models import tune_knn
+from .sklearn_models import tune_model
 
 VALID_STAGES = {"prepare", "features", "split", "train", "evaluate", "all"}
-MODEL_FILENAME = "models.joblib"
 
 
 def validate_stage(stage: str) -> None:
@@ -95,27 +95,48 @@ def split_stage(paths: dict, experiment: dict) -> tuple[int, int]:
     return len(train), len(test)
 
 
-def train_stage(paths: dict, experiment: dict) -> dict:
-    """Train and save a kNN model for each configured series combination."""
+def train_stage(
+    paths: dict,
+    experiment: dict,
+    models_config: dict,
+) -> dict:
+    """Train and save selected classifier for each configured series combination."""
+
+    model_name = experiment["selected_model"]
+
+    if model_name not in models_config:
+        raise ValueError(
+            f"Model '{model_name}' is not configured. "
+            f"Available models: {list(models_config)}"
+        )
+
+    model_parameters = models_config[model_name]["parameters"]
+
+    print(f"\nSelected model: {model_name}")
+    print(f"Scoring metric: {experiment['scoring']}")
+
     train = pd.read_csv(paths["train_csv"])
-    models = {}
+    trained_models = {}
 
     for name, series_ids in tqdm(
         experiment["series_combinations"].items(),
         total=len(experiment["series_combinations"]),
-        desc="Training models",
+        desc=f"Training {model_name}",
     ):
         X_train, y_train, groups_train = make_series_subset(train, series_ids)
 
-        search = tune_knn(
+        search = tune_model(
             X_train=X_train,
             y_train=y_train,
             groups_train=groups_train,
+            model_name=model_name,
+            parameter_grid=model_parameters,
             n_splits=experiment["cv_folds"],
             random_seed=experiment["random_seed"],
+            scoring=experiment["scoring"],
         )
 
-        models[name] = search
+        trained_models[name] = search
 
         print(f"{name}: best parameters = {search.best_params_}")
         print(f"{name}: best CV score = {search.best_score_:.4f}")
@@ -123,19 +144,24 @@ def train_stage(paths: dict, experiment: dict) -> dict:
     models_dir = Path(paths["models_dir"])
     models_dir.mkdir(parents=True, exist_ok=True)
 
-    models_path = models_dir / MODEL_FILENAME
-    joblib.dump(models, models_path)
+    models_path = models_dir / f"{model_name}_models.joblib"
+    joblib.dump(trained_models, models_path)
 
     print(f"Models saved to {models_path}")
-    return models
+    return trained_models
 
 
-def load_trained_models(models_dir: str | Path) -> dict:
-    """Load previously trained models."""
-    models_path = Path(models_dir) / MODEL_FILENAME
+def load_trained_models(
+    models_dir: str | Path,
+    model_name: str,
+) -> dict:
+    """Load previously trained models for the selected classifier."""
+    models_path = Path(models_dir) / f"{model_name}_models.joblib"
 
     if not models_path.is_file():
-        raise FileNotFoundError(f"Trained models not found: {models_path}")
+        raise FileNotFoundError(
+            f"Trained models for '{model_name}' not found: {models_path}"
+        )
 
     return joblib.load(models_path)
 
@@ -145,15 +171,20 @@ def evaluate_stage(
     experiment: dict,
     models: dict | None = None,
 ) -> pd.DataFrame:
-    """Evaluate trained models on the held-out test set."""
+    """Evaluate the selected classifier on the held-out test set."""
+    model_name = experiment["selected_model"]
+
     if models is None:
-        models = load_trained_models(paths["models_dir"])
+        models = load_trained_models(paths["models_dir"], model_name)
 
     test = pd.read_csv(paths["test_csv"])
 
     reports_dir = Path(paths["reports_dir"])
-    figures_dir = reports_dir / "figures"
     metrics_dir = reports_dir / "metrics"
+    figures_dir = reports_dir / "figures" / model_name
+
+    metrics_dir.mkdir(parents=True, exist_ok=True)
+    figures_dir.mkdir(parents=True, exist_ok=True)
 
     results = []
 
@@ -176,20 +207,22 @@ def evaluate_stage(
             y_test,
             y_pred,
             figures_dir / f"confusion_matrix_{name}.png",
-            title=f"Confusion Matrix - {name}",
+            title=f"Confusion Matrix - {model_name} - {name}",
         )
 
         save_roc_curve(
             y_test,
             y_score,
             figures_dir / f"roc_curve_{name}.png",
-            title=f"ROC Curve - {name}",
+            title=f"ROC Curve - {model_name} - {name}",
         )
 
-    save_metrics(
-        results,
-        metrics_dir / "classification_metrics.csv",
-    )
+    metrics_path = metrics_dir / f"{model_name}_classification_metrics.csv"
+
+    save_metrics(results, metrics_path)
+
+    print(f"\nMetrics saved to {metrics_path}")
+    print(f"Figures saved to {figures_dir}")
 
     return pd.DataFrame(results)
 
@@ -202,6 +235,7 @@ def run_stage(config: dict, stage: str):
 
     paths = config["paths"]
     experiment = config["experiment"]
+    models_config = config["models"]
 
     if stage == "prepare":
         return prepare_stage(paths)
@@ -213,7 +247,7 @@ def run_stage(config: dict, stage: str):
         return split_stage(paths, experiment)
 
     if stage == "train":
-        return train_stage(paths, experiment)
+        return train_stage(paths, experiment, models_config)
 
     if stage == "evaluate":
         return evaluate_stage(paths, experiment)
@@ -229,7 +263,7 @@ def run_stage(config: dict, stage: str):
         split_stage(paths, experiment)
 
         print("\n[4/5] Training models...")
-        models = train_stage(paths, experiment)
+        models = train_stage(paths, experiment, models_config)
 
         print("\n[5/5] Evaluating models...")
         return evaluate_stage(paths, experiment, models)

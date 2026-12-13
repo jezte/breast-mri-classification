@@ -1,3 +1,4 @@
+
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -121,6 +122,8 @@ def test_train_stage_saves_models(tmp_path):
     }
 
     experiment = {
+        "selected_model": "knn",
+        "scoring": "roc_auc",
         "series_combinations": {
             "all": [0, 1],
             "pre": [0],
@@ -129,22 +132,59 @@ def test_train_stage_saves_models(tmp_path):
         "random_seed": 42,
     }
 
+    models_config = {
+        "knn": {
+            "parameters": {
+                "classifier__n_neighbors": [3],
+            },
+        },
+    }
+
     fake_search = SimpleNamespace(
         best_params_={"classifier__n_neighbors": 3},
         best_score_=0.8,
     )
 
     with patch(
-        "mri_classification.pipeline.tune_knn",
+        "mri_classification.pipeline.tune_model",
         return_value=fake_search,
     ) as mock_tune:
-        models = pipeline.train_stage(paths, experiment)
+        models = pipeline.train_stage(
+            paths,
+            experiment,
+            models_config,
+        )
 
     assert set(models) == {"all", "pre"}
     assert mock_tune.call_count == 2
 
-    saved_models = joblib.load(models_dir / pipeline.MODEL_FILENAME)
+    assert mock_tune.call_args.kwargs["model_name"] == "knn"
+    assert mock_tune.call_args.kwargs["parameter_grid"] == (
+        models_config["knn"]["parameters"]
+    )
+    assert mock_tune.call_args.kwargs["n_splits"] == 2
+    assert mock_tune.call_args.kwargs["scoring"] == "roc_auc"
+
+    models_path = models_dir / "knn_models.joblib"
+    assert models_path.is_file()
+
+    saved_models = joblib.load(models_path)
     assert set(saved_models) == set(models)
+
+
+def test_train_stage_rejects_unconfigured_model(tmp_path):
+    paths = {
+        "train_csv": tmp_path / "train.csv",
+        "models_dir": tmp_path / "models",
+    }
+
+    experiment = {
+        "selected_model": "svm",
+        "series_combinations": {},
+    }
+
+    with pytest.raises(ValueError, match="not configured"):
+        pipeline.train_stage(paths, experiment, {"knn": {}})
 
 
 def test_load_trained_models(tmp_path):
@@ -154,17 +194,17 @@ def test_load_trained_models(tmp_path):
     expected_models = {"all": "test model"}
     joblib.dump(
         expected_models,
-        models_dir / pipeline.MODEL_FILENAME,
+        models_dir / "knn_models.joblib",
     )
 
-    result = pipeline.load_trained_models(models_dir)
+    result = pipeline.load_trained_models(models_dir, "knn")
 
     assert result == expected_models
 
 
 def test_load_trained_models_raises_when_file_is_missing(tmp_path):
     with pytest.raises(FileNotFoundError):
-        pipeline.load_trained_models(tmp_path)
+        pipeline.load_trained_models(tmp_path, "knn")
 
 
 def test_evaluate_stage(tmp_path):
@@ -185,6 +225,7 @@ def test_evaluate_stage(tmp_path):
     }
 
     experiment = {
+        "selected_model": "knn",
         "series_combinations": {
             "all": [0, 1],
             "pre": [0],
@@ -222,9 +263,16 @@ def test_evaluate_stage(tmp_path):
     metrics_path = (
         paths["reports_dir"]
         / "metrics"
-        / "classification_metrics.csv"
+        / "knn_classification_metrics.csv"
     )
     assert metrics_path.is_file()
+
+    figures_dir = paths["reports_dir"] / "figures" / "knn"
+
+    assert figures_dir.is_dir()
+    assert mock_confusion.call_args_list[0].args[2] == (
+        figures_dir / "confusion_matrix_all.png"
+    )
 
 
 def test_evaluate_stage_loads_models_when_not_provided(tmp_path):
@@ -243,15 +291,16 @@ def test_evaluate_stage_loads_models_when_not_provided(tmp_path):
         "reports_dir": tmp_path / "reports",
     }
 
-    experiment = {"series_combinations": {}}
+    experiment = {
+        "selected_model": "knn",
+        "series_combinations": {},
+    }
 
-    with (
-        patch(
-            "mri_classification.pipeline.load_trained_models",
-            return_value={},
-        ) as mock_load,
-    ):
+    with patch(
+        "mri_classification.pipeline.load_trained_models",
+        return_value={},
+    ) as mock_load:
         results = pipeline.evaluate_stage(paths, experiment)
 
-    mock_load.assert_called_once_with(paths["models_dir"])
+    mock_load.assert_called_once_with(paths["models_dir"], "knn")
     assert results.empty
