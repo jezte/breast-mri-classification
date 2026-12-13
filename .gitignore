@@ -23,6 +23,7 @@ data/raw/*
 data/interim/*
 data/processed/*
 reports
+tests
 
 # Keep folder structure in Git
 !data/raw/.gitkeep
