@@ -16,9 +16,9 @@ experiment:
   cv_folds: 5
   scoring: "roc_auc"
   selected_model: "random_forest"
+
   radiomics_label: 255
   normalize_images: true
-  variance_threshold: 0.6
 
   series_combinations:
     all: [0, 1, 2]
