@@ -224,7 +224,7 @@ Potential future improvements include:
 
 ```bash
 git clone https://github.com/jezte/3d-breast-mri-classification.git
-cd 3d-breast-mri-classification
+cd breast-mri-classification
 ```
 
 #### 2. Create and activate a virtual environment:
